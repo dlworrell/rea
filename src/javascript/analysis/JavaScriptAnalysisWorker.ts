@@ -33,9 +33,10 @@ import type {
   JavaScriptSemanticFileProjection,
 } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, stat } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJavaScriptAnalysisSourceTransfer } from "./JavaScriptAnalysisSourceTransfer.js";
+import { readStaticCheckpointFile } from "./JavaScriptStaticCheckpointFile.js";
 import { fileURLToPath } from "node:url";
 import { getHeapStatistics } from "node:v8";
 import { z } from "zod";
@@ -870,26 +871,23 @@ export class JavaScriptAnalysisWorker {
     if (rootPath === undefined)
       throw new TypeError("JavaScript checkpoint has no owned runtime");
     const path = join(rootPath, `${id}.static.json`);
-    const bytes = (await stat(path)).size;
-    if (
-      bytes > DEFAULTS.checkpointBytes ||
-      (expected !== undefined && expected.bytes !== bytes)
-    )
-      throw new AnalysisOutputError(
-        OPERATION,
-        "JavaScript static checkpoint byte count exceeds or differs from its declared budget",
-      );
-    if (bytes * 16 + 4 * MIB > this.#remainingParentHeapBytes() - 64 * MIB)
-      throw new AnalysisResourceConstraintError(
-        OPERATION,
-        "memory",
-        "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
-        { ...this.#limits(), checkpoint_bytes: bytes },
-        {
-          remediationAction: JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
-        },
-      );
-    const checkpoint = await readFile(path);
+    const { bytes, checkpoint } = await readStaticCheckpointFile(
+      path,
+      DEFAULTS.checkpointBytes,
+      expected?.bytes,
+      (size) => {
+        if (size * 16 + 4 * MIB > this.#remainingParentHeapBytes() - 64 * MIB)
+          throw new AnalysisResourceConstraintError(
+            OPERATION,
+            "memory",
+            "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
+            { ...this.#limits(), checkpoint_bytes: size },
+            {
+              remediationAction: JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
+            },
+          );
+      },
+    );
     if (expected !== undefined && sha256Hex(checkpoint) !== expected.sha256)
       throw new AnalysisOutputError(
         OPERATION,
