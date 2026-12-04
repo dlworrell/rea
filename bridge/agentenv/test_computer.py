@@ -164,6 +164,16 @@ class ComputerHelperTests(unittest.TestCase):
     def test_no_computer_keeps_exit_two(self):
         self.run_helper(no_computer=True)
 
+    def test_missing_bundle_keeps_protocol_and_exit_two(self):
+        done = subprocess.run([sys.executable, "-B", "-S", "-X", "utf8", str(HELPER)],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=10, check=False)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertEqual(len(lines), 1, done.stdout)
+        self.assertEqual(json.loads(lines[0]), {"error": "usage: computer.py <bundle folder> [task]"})
+        self.assertNotIn("Traceback", done.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
