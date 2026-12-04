@@ -1,11 +1,4 @@
-import {
-  copyFile,
-  mkdir,
-  readdir,
-  readFile,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import {
@@ -19,6 +12,7 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { isLockFile } from "../../domain/desktop/appExportUnowned.js";
 import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
+import { readHostFile } from "../../desktop/HostFileRead.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import {
   type ArtifactResourceScope,
@@ -28,7 +22,7 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const START = "start_build_computer";
-const MAX_KEY_BYTES = 1024 * 1024;
+export const MAX_KEY_BYTES = 1024 * 1024;
 
 /** The archive the build layer unpacks REA from, as the operator configured it. */
 const reaPayload = async (
@@ -58,8 +52,12 @@ const reaPayload = async (
   return { kind: "file", path };
 };
 
-/** An apt repository's key file, read whole once it is known to be a small regular file. */
-const readAptKey = async (path: string): Promise<Buffer> => {
+/**
+ * An apt repository's key file. Its type and size are checked on the open
+ * descriptor and the read is bounded, so a path replaced after a check cannot
+ * bypass the size limit or block on a FIFO.
+ */
+export const readAptKey = async (path: string): Promise<Buffer> => {
   const refuse = (reason: string, cause?: unknown) =>
     new AnalysisInputError(START, {
       userMessage: `The apt key file ${path} ${reason}.`,
@@ -68,16 +66,17 @@ const readAptKey = async (path: string): Promise<Buffer> => {
       conformsToInputContract: true,
       ...(cause === undefined ? {} : { cause }),
     });
-  const entry = await stat(path).catch((cause: unknown) => {
-    throw refuse("cannot be read", cause);
-  });
-  if (!entry.isFile() || entry.size > MAX_KEY_BYTES)
+  const bytes = await readHostFile(path, MAX_KEY_BYTES, undefined).catch(
+    (cause: unknown) => {
+      throw refuse("cannot be read", cause);
+    },
+  );
+  if (bytes === "missing") throw refuse("cannot be read");
+  if (bytes === "unreadable")
     throw refuse(
-      `is not a regular file of at most ${String(MAX_KEY_BYTES)} bytes, as a signing key is`,
+      `is not a readable regular file of at most ${String(MAX_KEY_BYTES)} bytes, as a signing key is`,
     );
-  return readFile(path).catch((cause: unknown) => {
-    throw refuse("cannot be read", cause);
-  });
+  return bytes;
 };
 
 /** Write the request's build bundle into a private folder, which the computer's owner removes on close. */
