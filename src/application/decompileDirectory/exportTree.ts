@@ -801,16 +801,26 @@ const readJournal = async (
   resources: ExportResources,
 ): Promise<Result<OpenedJournal, AnalysisError>> => {
   const path = join(root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
-  const listed = await lstat(path).catch((cause: unknown) => cause);
-  if (!isStat(listed) || !listed.isFile()) return err(journalReadError(listed));
-  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW).catch(
-    (cause: unknown) => cause,
-  );
+  // Open first and check the descriptor, so no name check precedes the use:
+  // O_NOFOLLOW refuses a symlink, O_NONBLOCK keeps a FIFO from stalling the
+  // open, and readOpenedJournal refuses anything but a regular file. Without
+  // O_NOFOLLOW (Windows), the name is checked for a symlink after the open.
+  const handle = await open(
+    path,
+    constants.O_RDONLY | NO_FOLLOW | (constants.O_NONBLOCK ?? 0),
+  ).catch((cause: unknown) => cause);
   if (!isFileHandle(handle)) return err(journalReadError(handle));
   const close = resources.ownFile(handle, path);
-  const parsed = await readOpenedJournal(handle).catch((cause: unknown) =>
-    err(journalReadError(cause)),
-  );
+  const named =
+    NO_FOLLOW === 0
+      ? await lstat(path).catch((cause: unknown) => cause)
+      : undefined;
+  const parsed =
+    isStat(named) && named.isSymbolicLink()
+      ? err(journalReadError(undefined))
+      : await readOpenedJournal(handle).catch((cause: unknown) =>
+          err(journalReadError(cause)),
+        );
   if (!(await close())) return err(journalReadError(undefined));
   if (!parsed.ok) return parsed;
 
