@@ -123,6 +123,8 @@ public final class NativeAotExtension {
     }
 
     public JsonObject inspectImage() {
+        if (report == null)
+            throw new IllegalStateException("NativeAOT inspectImage() called before analyze(); there is no report yet.");
         JsonObject summary = new JsonObject();
         summary.addProperty("format", "dotnet-nativeaot");
         for (String key : new String[] { "status", "reason", "header_address", "discovery", "format_major", "format_minor", "method_tables", "derived_memory", "coverage", "diagnostics" })
