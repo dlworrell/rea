@@ -2,18 +2,20 @@ import { createServer } from "node:http";
 
 import WebSocket, { WebSocketServer } from "ws";
 
-export async function startPageCdpProxy(upstreamEndpoint) {
+export async function startPageCdpProxy(devToolsEndpoint) {
+  const upstreamEndpoint = loopbackDevToolsOrigin(devToolsEndpoint);
   const clients = new Set();
   const upstreams = new Set();
   const server = createServer(async (request, response) => {
     try {
-      if (request.url !== "/json/version" && request.url !== "/json/list") {
+      const path = discoveryPath(request.url);
+      if (path === undefined) {
         response.writeHead(404).end();
         return;
       }
-      const value = await upstreamJson(upstreamEndpoint, request.url);
+      const value = await upstreamJson(upstreamEndpoint, path);
       const pageScoped =
-        request.url === "/json/version"
+        path === "/json/version"
           ? await pageScopedVersion(upstreamEndpoint, value)
           : value;
       const rewritten = rewriteWebSocketEndpoints(pageScoped, server);
@@ -29,13 +31,16 @@ export async function startPageCdpProxy(upstreamEndpoint) {
   });
   const webSockets = new WebSocketServer({ noServer: true });
   server.on("upgrade", (request, socket, head) => {
-    if (!request.url?.startsWith("/devtools/page/")) {
+    const pageId = /^\/devtools\/page\/([A-Za-z0-9_-]+)$/u.exec(
+      request.url ?? "",
+    )?.[1];
+    if (pageId === undefined) {
       socket.destroy();
       return;
     }
     webSockets.handleUpgrade(request, socket, head, (client) => {
       const upstream = new WebSocket(
-        new URL(request.url, upstreamEndpoint).href.replace(/^http/, "ws"),
+        `ws://${upstreamEndpoint.host}/devtools/page/${pageId}`,
       );
       upstreams.add(upstream);
       const pending = [];
@@ -140,8 +145,31 @@ function rewriteWebSocketEndpoints(value, server) {
   return Array.isArray(value) ? value.map(rewrite) : rewrite(value);
 }
 
-async function upstreamJson(endpoint, path) {
-  const response = await fetch(new URL(path, endpoint));
+function loopbackDevToolsOrigin(endpoint) {
+  const port =
+    typeof endpoint === "string"
+      ? /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/?$/u.exec(endpoint)?.[1]
+      : undefined;
+  if (port === undefined || Number(port) > 65_535)
+    throw new Error(
+      "Page CDP proxy upstream must be http://127.0.0.1:<port> (the verifier's Chrome)",
+    );
+  return { host: `127.0.0.1:${port}` };
+}
+
+function discoveryPath(requestUrl) {
+  switch (requestUrl) {
+    case "/json/version":
+      return "/json/version";
+    case "/json/list":
+      return "/json/list";
+    default:
+      return undefined;
+  }
+}
+
+async function upstreamJson(upstreamEndpoint, path) {
+  const response = await fetch(`http://${upstreamEndpoint.host}${path}`);
   if (!response.ok)
     throw new Error(`Upstream CDP ${path} returned ${response.status}`);
   return await response.json();

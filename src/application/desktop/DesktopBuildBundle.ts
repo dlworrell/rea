@@ -1,11 +1,4 @@
-import {
-  copyFile,
-  mkdir,
-  readdir,
-  readFile,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { copyFile, mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import {
@@ -18,6 +11,7 @@ import {
   AnalysisInputError,
 } from "../../domain/analysisErrorCore.js";
 import { isLockFile } from "../../domain/desktop/appExportUnowned.js";
+import { readHostFile } from "../../desktop/HostFileRead.js";
 import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
 import { PrivateRuntimeRoot } from "../../process/PrivateRuntimeRoot.js";
 import {
@@ -28,7 +22,7 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const START = "start_build_computer";
-const MAX_KEY_BYTES = 1024 * 1024;
+export const MAX_KEY_BYTES = 1024 * 1024;
 
 const reaPayload = async (
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -57,7 +51,7 @@ const reaPayload = async (
   return { kind: "file", path };
 };
 
-const readAptKey = async (path: string): Promise<Buffer> => {
+export const readAptKey = async (path: string): Promise<Buffer> => {
   const refuse = (reason: string, cause?: unknown) =>
     new AnalysisInputError(START, {
       userMessage: `The apt key file ${path} ${reason}.`,
@@ -66,16 +60,17 @@ const readAptKey = async (path: string): Promise<Buffer> => {
       conformsToInputContract: true,
       ...(cause === undefined ? {} : { cause }),
     });
-  const entry = await stat(path).catch((cause: unknown) => {
-    throw refuse("cannot be read", cause);
-  });
-  if (!entry.isFile() || entry.size > MAX_KEY_BYTES)
+  const bytes = await readHostFile(path, MAX_KEY_BYTES, undefined).catch(
+    (cause: unknown) => {
+      throw refuse("cannot be read", cause);
+    },
+  );
+  if (bytes === "missing") throw refuse("cannot be read");
+  if (bytes === "unreadable")
     throw refuse(
-      `is not a regular file of at most ${String(MAX_KEY_BYTES)} bytes, as a signing key is`,
+      `is not a readable regular file of at most ${String(MAX_KEY_BYTES)} bytes, as a signing key is`,
     );
-  return readFile(path).catch((cause: unknown) => {
-    throw refuse("cannot be read", cause);
-  });
+  return bytes;
 };
 
 const writeBuildBundle = async (

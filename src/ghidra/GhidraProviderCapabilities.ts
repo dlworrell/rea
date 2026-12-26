@@ -78,7 +78,7 @@ const stringInventoryLimitation =
   "Only Ghidra-defined string Data and, in Borland programs, referenced Delphi string literals are observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
 
 const searchLimitation =
-  "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
+  "Regex mode uses Java Pattern semantics. Matcher or compiler stack exhaustion, or a regex match that runs longer than 10 seconds on one value, returns a resource constraint without closing the session; literal mode avoids regex recursion and returns complete matching values.";
 
 const UNRECORDED_REFERENCE_CHECKS =
   "Check with search_bytes for the stored address (0x0809aaec is ec aa 09 08 in little-endian memory; a Thumb pointer is one higher) and search_instructions for the operand or half of a split address. Relocated and computed addresses can match neither.";

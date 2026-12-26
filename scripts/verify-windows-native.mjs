@@ -36,6 +36,11 @@ if (process.platform !== "win32")
   throw new Error(
     "Windows native conformance requires a real Windows x64 host.",
   );
+function mixedSeparatorPath(path) {
+  const index = path.indexOf("\\");
+  return index < 0 ? path : `${path.slice(0, index)}/${path.slice(index + 1)}`;
+}
+
 const packageRoot = resolve(process.argv[2] ?? ".");
 const { quoteWindowsProcessArgument: quote } = await import(
   pathToFileURL(join(packageRoot, "dist/windows/WindowsOwnedProcess.js"))
@@ -503,7 +508,7 @@ catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable)
     try {
       for (const requested of [
         source.replaceAll("\\", "/"),
-        source.replace(/\\/u, "/"),
+        mixedSeparatorPath(source),
       ]) {
         const admitted = native.call("open", [requested]);
         try {
@@ -709,7 +714,7 @@ catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable)
     assert.equal(await exists(driveRootRuntime.path), false);
     report.controls.driveRootRuntimeParent = true;
     const snapshotOwner = WindowsPrivateRuntime.create(
-      workspace.replace(/\\/u, "/"),
+      mixedSeparatorPath(workspace),
       "single-flight-",
     );
     assertObservedFilesystem(snapshotOwner.observation);

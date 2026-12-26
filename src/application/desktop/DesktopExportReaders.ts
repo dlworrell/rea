@@ -2,7 +2,8 @@ import {
   desktopViewPolicy,
   type DesktopViewPolicyInput,
 } from "../../domain/desktop/desktopViewPolicy.js";
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { DesktopTaskReader } from "../../domain/desktop/appTask.js";
@@ -13,6 +14,9 @@ import {
   type DesktopStatePath,
   type StateEnds,
 } from "../../domain/desktop/desktopState.js";
+import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
+import { withOwnedFileHandle } from "../../filesystem/OwnedRegularFile.js";
 import type { HostIdentity } from "../../domain/desktop/hostIdentity.js";
 import type { DesktopTaskReaderRunner } from "../../ports/DesktopTaskReader.js";
 import {
@@ -44,16 +48,33 @@ export interface ReaderSources {
   readonly screens: string | undefined;
 }
 
+export const readScreenFile = async (
+  path: string,
+): Promise<Buffer | "too-large" | undefined> => {
+  const file = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+  ).catch((cause: unknown) => {
+    if (isMissingPathError(cause)) return undefined;
+    throw cause;
+  });
+  if (file === undefined) return undefined;
+  return withOwnedFileHandle(path, new OwnedFileHandle(file), {}, async () => {
+    const found = await file.stat();
+    if (!found.isFile()) return undefined;
+    if (found.size > SCREEN_EXAMPLE_MAX_BYTES) return "too-large";
+    const bytes = await file.readFile();
+    return bytes.length > SCREEN_EXAMPLE_MAX_BYTES ? "too-large" : bytes;
+  });
+};
+
 const screenAt = async (
   sources: ReaderSources,
   at: "seed" | number,
 ): Promise<Buffer | "too-large" | undefined> => {
   const name = sources.checkpoints[at === "seed" ? sources.ends.seed : at];
   if (sources.screens === undefined || name === undefined) return undefined;
-  const path = join(sources.screens, `${name}.jpg`);
-  const found = await stat(path).catch(() => undefined);
-  if (found?.isFile() !== true) return undefined;
-  return found.size > SCREEN_EXAMPLE_MAX_BYTES ? "too-large" : readFile(path);
+  return readScreenFile(join(sources.screens, `${name}.jpg`));
 };
 
 const readerFile = async (

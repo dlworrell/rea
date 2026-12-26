@@ -1,6 +1,6 @@
-import { stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 
-import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { createApktoolResourceAnalysisService } from "../dist/application/ProviderOperationServices.js";
 import { createApktoolResourceAnalysisProvider } from "../dist/composition/apktool.js";
 
@@ -63,8 +63,9 @@ try {
       include_strings: true,
     });
     if (decoded !== null) {
-      const bytes = await stat(options.apk).then((info) => info.size);
-      const digest = await sha256File(options.apk);
+      const contents = await readFile(options.apk);
+      const bytes = contents.length;
+      const digest = createHash("sha256").update(contents).digest("hex");
       check(
         "decoded target identity matches the file on disk",
         decoded.target.bytes === bytes && decoded.target.sha256 === digest,

@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { promisify } from "node:util";
 
-import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { AdbDeviceAnalysisService } from "../dist/application/adb/AdbDeviceAnalysisService.js";
 import { createAdbDeviceAnalysisProvider } from "../dist/composition/adb.js";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
@@ -293,10 +293,9 @@ try {
             `${pull.artifacts.length} artifact(s), coverage=${pull.coverage}, roles=${pull.artifacts.map((a) => a.role).join(",")}`,
           );
           for (const artifact of pull.artifacts) {
-            const bytes = await stat(artifact.local_path).then(
-              (info) => info.size,
-            );
-            const digest = await sha256File(artifact.local_path);
+            const contents = await readFile(artifact.local_path);
+            const bytes = contents.length;
+            const digest = createHash("sha256").update(contents).digest("hex");
             check(
               `artifact digest matches on disk: ${artifact.file_name}`,
               bytes === artifact.bytes && digest === artifact.sha256,

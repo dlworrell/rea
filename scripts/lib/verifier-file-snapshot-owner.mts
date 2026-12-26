@@ -28,18 +28,14 @@ export async function captureVerifierFileSnapshot(
       Promise.all(
         paths.map((path) =>
           resources.run(async (): Promise<VerifierFileSnapshotEntry> => {
+            let handle;
             try {
-              await lstat(path);
+              handle = await open(path, "r");
             } catch (cause: unknown) {
-              if (
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
+              if (isMissing(cause) && (await isAbsent(path)))
                 return { path, exists: false, content: null };
               throw cause;
             }
-            const handle = await open(path, "r");
             const owner = new OwnedFileHandle(handle);
             resources.retain({
               kind: "file-handle",
@@ -56,6 +52,19 @@ export async function captureVerifierFileSnapshot(
       ),
     [() => resources.close()],
   );
+}
+
+const isMissing = (cause: unknown): boolean =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+
+async function isAbsent(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return false;
+  } catch (cause: unknown) {
+    if (isMissing(cause)) return true;
+    throw cause;
+  }
 }
 
 export async function assertVerifierFilesUnchanged(

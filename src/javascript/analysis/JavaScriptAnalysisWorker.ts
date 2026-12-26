@@ -21,6 +21,9 @@ import {
 } from "../../providers/OwnedCommandCleanup.js";
 import { darwinOwnershipPrerequisite } from "../../providers/ownedProcessAvailability.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import { withOwnedFileHandle } from "../../filesystem/OwnedRegularFile.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
+import { readStableFileBytes } from "../../filesystem/readStableFileBytes.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import { Budget } from "../../domain/budget.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
@@ -34,7 +37,8 @@ import type {
   JavaScriptSemanticFileProjection,
 } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { writeJavaScriptAnalysisSourceTransfer } from "./JavaScriptAnalysisSourceTransfer.js";
 import { fileURLToPath } from "node:url";
@@ -148,6 +152,42 @@ export const isRecoverableJavaScriptWorkerFailure = (
   purpose === "preload-discovery" &&
   !result.ok &&
   isJavaScriptMemberMutationRefusal(result.error.error);
+
+export const readStaticCheckpointFile = async (
+  path: string,
+  maximumBytes: number,
+  expectedBytes: number | undefined,
+  admit: (bytes: number) => void,
+): Promise<{ readonly bytes: number; readonly checkpoint: Buffer }> => {
+  const file = await open(
+    path,
+    constants.O_RDONLY |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0),
+  );
+  return withOwnedFileHandle(path, new OwnedFileHandle(file), {}, async () => {
+    const info = await file.stat();
+    if (!info.isFile())
+      throw new AnalysisOutputError(
+        OPERATION,
+        "JavaScript static checkpoint is not a regular file",
+      );
+    const bytes = info.size;
+    if (
+      bytes > maximumBytes ||
+      (expectedBytes !== undefined && expectedBytes !== bytes)
+    )
+      throw new AnalysisOutputError(
+        OPERATION,
+        "JavaScript static checkpoint byte count exceeds or differs from its declared budget",
+      );
+    admit(bytes);
+    const checkpoint = await readStableFileBytes(file, path, bytes, {
+      symlinks: "reject",
+    });
+    return { bytes, checkpoint };
+  });
+};
 
 export class JavaScriptAnalysisWorker {
   readonly #runId = `rea-javascript-analysis-${randomUUID()}`;
@@ -1085,18 +1125,15 @@ export class JavaScriptAnalysisWorker {
     if (rootPath === undefined)
       throw new TypeError("JavaScript checkpoint has no owned runtime");
     const path = join(rootPath, `${id}.static.json`);
-    const bytes = (await stat(path)).size;
-    if (
-      bytes > DEFAULTS.checkpointBytes ||
-      (expected !== undefined && expected.bytes !== bytes)
-    )
-      throw new AnalysisOutputError(
-        OPERATION,
-        "JavaScript static checkpoint byte count exceeds or differs from its declared budget",
-      );
-    if (bytes * 16 + 4 * MIB > this.#remainingParentHeapBytes() - 64 * MIB)
-      throw this.#checkpointHeapError(bytes);
-    const checkpoint = await readFile(path);
+    const { bytes, checkpoint } = await readStaticCheckpointFile(
+      path,
+      DEFAULTS.checkpointBytes,
+      expected?.bytes,
+      (size) => {
+        if (size * 16 + 4 * MIB > this.#remainingParentHeapBytes() - 64 * MIB)
+          throw this.#checkpointHeapError(size);
+      },
+    );
     if (expected !== undefined && sha256Hex(checkpoint) !== expected.sha256)
       throw new AnalysisOutputError(
         OPERATION,

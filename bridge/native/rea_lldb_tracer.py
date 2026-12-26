@@ -117,16 +117,27 @@ def _module_identity(target):
     return path, identity, module.GetUUIDString() or None
 
 
+IDENTITY_ACK_TIMEOUT_SECONDS = 30.0
+
+
 def _wait_for_identity_ack(config):
-    """Hold the target at entry while the host adapter captures its start identity."""
+    """Hold the target at entry while the host adapter captures its start identity.
+
+    Returns the acknowledgement text, or "timeout" when none arrives within
+    IDENTITY_ACK_TIMEOUT_SECONDS. Any value other than "readable" makes the
+    caller kill the target and report target-identity-unavailable.
+    """
     path = config.get("identity_ack_path")
     if not path:
         return
+    deadline = time.monotonic() + IDENTITY_ACK_TIMEOUT_SECONDS
     while True:
         try:
             with open(path, "r") as handle:
                 return handle.read(32).strip()
         except FileNotFoundError:
+            if time.monotonic() >= deadline:
+                return "timeout"
             time.sleep(0.025)
 
 
