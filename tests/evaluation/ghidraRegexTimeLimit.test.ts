@@ -4,10 +4,10 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { discoverJdk21Toolchain } from "../boundary/providers/ghidra/ghidraBridgeHelpers.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-const javacAvailable =
-  spawnSync("javac", ["-version"], { stdio: "ignore" }).status === 0;
+const jdk = await discoverJdk21Toolchain();
 
 const harness = (boundedInput: string): string => `
 import java.util.regex.Matcher;
@@ -80,7 +80,7 @@ ${boundedInput}
 }
 `;
 
-it.skipIf(!javacAvailable)(
+it.skipIf(jdk === undefined)(
   "bounds Ghidra regex search time without changing its matches",
   async () => {
     const source = await readFile(
@@ -98,14 +98,14 @@ it.skipIf(!javacAvailable)(
       harness(block!),
     );
     const compiled = spawnSync(
-      "javac",
+      jdk!.javac,
       ["-d", directory, join(directory, "BoundedRegexInputProbe.java")],
       { encoding: "utf8" },
     );
     expect(compiled.stderr.replace(/^Picked up .*\n/gmu, "")).toBe("");
     expect(compiled.status).toBe(0);
     const run = spawnSync(
-      "java",
+      jdk!.java,
       ["-cp", directory, "BoundedRegexInputProbe"],
       { encoding: "utf8", timeout: 60_000 },
     );
