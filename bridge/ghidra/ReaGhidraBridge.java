@@ -8491,12 +8491,82 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
         return value -> {
             try {
-                return pattern.matcher(value).find();
+                return pattern.matcher(new BoundedRegexInput(value, REGEX_MATCH_TIME_LIMIT_NANOS)).find();
             }
             catch (StackOverflowError exhausted) {
                 throw regexStackExhausted(expression, "matching");
             }
+            catch (BoundedRegexInput.TimeLimitExceeded exceeded) {
+                throw regexSearchTimedOut(expression);
+            }
         };
+    }
+
+    private static final long REGEX_MATCH_TIME_LIMIT_NANOS = 10_000_000_000L;
+
+    private static RequestFailure regexSearchTimedOut(String expression) {
+        return new RequestFailure("regex_search_timed_out",
+            "Regex search timed out: Ghidra's Java regex engine spent more than " +
+            (REGEX_MATCH_TIME_LIMIT_NANOS / 1_000_000_000L) +
+            " seconds matching one value against pattern " + expression +
+            " (likely catastrophic backtracking).");
+    }
+
+    static final class BoundedRegexInput implements CharSequence {
+        private static final int CHECK_INTERVAL = 1024;
+
+        static final class TimeLimitExceeded extends RuntimeException {
+            TimeLimitExceeded() {
+                super("regex match time limit exceeded", null, false, false);
+            }
+        }
+
+        private final String text;
+        private final int start;
+        private final int end;
+        private final long deadline;
+        private final int[] reads;
+
+        BoundedRegexInput(String text, long limitNanos) {
+            this(text, 0, text.length(), System.nanoTime() + limitNanos, new int[1]);
+        }
+
+        private BoundedRegexInput(String text, int start, int end, long deadline, int[] reads) {
+            this.text = text;
+            this.start = start;
+            this.end = end;
+            this.deadline = deadline;
+            this.reads = reads;
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (index < 0 || index >= end - start)
+                throw new IndexOutOfBoundsException(index);
+            if (++reads[0] >= CHECK_INTERVAL) {
+                reads[0] = 0;
+                if (System.nanoTime() - deadline > 0)
+                    throw new TimeLimitExceeded();
+            }
+            return text.charAt(start + index);
+        }
+
+        @Override
+        public int length() {
+            return end - start;
+        }
+
+        @Override
+        public CharSequence subSequence(int from, int to) {
+            if (from < 0 || to > end - start || from > to)
+                throw new IndexOutOfBoundsException("subSequence " + from + ", " + to);
+            return new BoundedRegexInput(text, start + from, start + to, deadline, reads);
+        }
+
+        @Override
+        public String toString() {
+            return text.substring(start, end);
+        }
     }
 
     private static RequestFailure regexStackExhausted(String expression, String stage) {
