@@ -722,16 +722,22 @@ const readJournal = async (
   resources: ExportResources,
 ): Promise<Result<OpenedJournal, AnalysisError>> => {
   const path = join(root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
-  const listed = await lstat(path).catch((cause: unknown) => cause);
-  if (!isStat(listed) || !listed.isFile()) return err(journalReadError(listed));
-  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW).catch(
-    (cause: unknown) => cause,
-  );
+  const handle = await open(
+    path,
+    constants.O_RDONLY | NO_FOLLOW | (constants.O_NONBLOCK ?? 0),
+  ).catch((cause: unknown) => cause);
   if (!isFileHandle(handle)) return err(journalReadError(handle));
   const close = resources.ownFile(handle, path);
-  const parsed = await readOpenedJournal(handle).catch((cause: unknown) =>
-    err(journalReadError(cause)),
-  );
+  const named =
+    NO_FOLLOW === 0
+      ? await lstat(path).catch((cause: unknown) => cause)
+      : undefined;
+  const parsed =
+    isStat(named) && named.isSymbolicLink()
+      ? err(journalReadError(undefined))
+      : await readOpenedJournal(handle).catch((cause: unknown) =>
+          err(journalReadError(cause)),
+        );
   if (!(await close())) return err(journalReadError(undefined));
   if (!parsed.ok) return parsed;
 
